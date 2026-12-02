@@ -71,6 +71,10 @@ public class UserProgress {
         return streak.current();
     }
 
+    public StreakService.NextWeeklyBonus getNextWeeklyBonus() {
+        return new StreakService().nextWeeklyBonus(streak.current());
+    }
+
     public int getLongestStreak() {
         return streak.longest();
     }

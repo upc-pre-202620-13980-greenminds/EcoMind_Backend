@@ -24,6 +24,7 @@ import pe.greenminds.ecomind.iam.domain.model.valueobjects.EmailAddress;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -76,6 +77,81 @@ class GamificationControllerTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].beneficiaryId").value(rewardedUser));
+    }
+
+    @Test
+    void previewsTheNextStreakBonusAndAdvancesAfterItIsGranted() throws Exception {
+        long accountId = 903L;
+        var zone = ZoneId.of("America/Lima");
+        var dayOne = LocalDate.now(zone).minusDays(6);
+        var firstActivity = dayOne.atStartOfDay(zone).toInstant();
+
+        mockMvc.perform(
+                        get("/api/v1/gamification/me/progress")
+                                .header(HttpHeaders.AUTHORIZATION, bearer(accountId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextWeeklyBonus.requiredStreakDays").value(7))
+                .andExpect(jsonPath("$.nextWeeklyBonus.activityDaysRemaining").value(7))
+                .andExpect(jsonPath("$.nextWeeklyBonus.ecopoints").value(7));
+
+        for (int day = 0; day < 6; day++) {
+            grantStreakDay(accountId, dayOne.plusDays(day), firstActivity.plusSeconds(day * 86400));
+        }
+
+        mockMvc.perform(
+                        get("/api/v1/gamification/me/progress")
+                                .header(HttpHeaders.AUTHORIZATION, bearer(accountId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStreak").value(6))
+                .andExpect(jsonPath("$.totalEcopoints").value(18))
+                .andExpect(jsonPath("$.nextWeeklyBonus.requiredStreakDays").value(7))
+                .andExpect(jsonPath("$.nextWeeklyBonus.activityDaysRemaining").value(1))
+                .andExpect(jsonPath("$.nextWeeklyBonus.ecopoints").value(7));
+
+        grantStreakDay(accountId, dayOne.plusDays(6), firstActivity.plusSeconds(6 * 86400));
+
+        mockMvc.perform(
+                        get("/api/v1/gamification/me/progress")
+                                .header(HttpHeaders.AUTHORIZATION, bearer(accountId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStreak").value(7))
+                .andExpect(jsonPath("$.totalEcopoints").value(28))
+                .andExpect(jsonPath("$.nextWeeklyBonus.requiredStreakDays").value(14))
+                .andExpect(jsonPath("$.nextWeeklyBonus.activityDaysRemaining").value(7))
+                .andExpect(jsonPath("$.nextWeeklyBonus.ecopoints").value(28));
+        mockMvc.perform(
+                        get("/api/v1/gamification/me/rewards")
+                                .header(HttpHeaders.AUTHORIZATION, bearer(accountId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.sourceType == 'STREAK_BONUS')].ecopoints",
+                        org.hamcrest.Matchers.contains(7)));
+    }
+
+    @Test
+    void doesNotPredictBonusBeforeAMissedDayIsResolved() throws Exception {
+        long accountId = 904L;
+        var zone = ZoneId.of("America/Lima");
+        var priorDay = LocalDate.now(zone).minusDays(2);
+        grantStreakDay(accountId, priorDay, priorDay.atStartOfDay(zone).toInstant());
+
+        mockMvc.perform(
+                        get("/api/v1/gamification/me/progress")
+                                .header(HttpHeaders.AUTHORIZATION, bearer(accountId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStreak").value(1))
+                .andExpect(jsonPath("$.nextWeeklyBonus").hasJsonPath())
+                .andExpect(jsonPath("$.nextWeeklyBonus").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    private void grantStreakDay(long accountId, LocalDate date, Instant occurredAt) {
+        rewards.handle(
+                new GrantQuestRewardCommand(
+                        UUID.randomUUID(),
+                        new UserId(accountId),
+                        occurredAt,
+                        date,
+                        true,
+                        new Reward(3, 0)));
     }
 
     private String bearer(long accountId) {
