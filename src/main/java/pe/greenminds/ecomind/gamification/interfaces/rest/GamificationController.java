@@ -34,11 +34,12 @@ public class GamificationController {
     }
 
     @GetMapping("/progress")
-    @Operation(summary = "Get my XP (ecopoints) and daily streak")
+    @Operation(summary = "Get my EcoPoints, daily streak and next weekly bonus")
     public UserProgressResource getMyProgress(
             @AuthenticationPrincipal AuthenticatedUserPrincipal principal) {
+        var progress = queryService.handle(new GetUserProgressQuery(new UserId(principal.accountId())));
         return UserProgressResourceFromEntityAssembler.toResourceFromEntity(
-                queryService.handle(new GetUserProgressQuery(new UserId(principal.accountId()))));
+                progress, queryService.nextWeeklyBonus(progress));
     }
 
     @GetMapping("/rewards")
